@@ -42,6 +42,37 @@ function Assert-Running([string]$Name) {
     if (-not (Get-Process $Name -ErrorAction SilentlyContinue)) { throw "$Name is not running" }
 }
 
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class DropWindows {
+    delegate bool Visit(IntPtr window, IntPtr data);
+    [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] static extern bool EnumWindows(Visit visit, IntPtr data);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder name, int size);
+    public static string[] List() {
+        var found = new List<string>();
+        EnumWindows((window, _) => {
+            var name = new StringBuilder(128);
+            GetClassNameW(window, name, name.Capacity);
+            if (name.ToString().StartsWith("Drop")) {
+                Rect r; GetWindowRect(window, out r);
+                found.Add(string.Format("{0} visible={1} at {2},{3} size {4}x{5}", name, IsWindowVisible(window), r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top));
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found.ToArray();
+    }
+}
+'@
+
+# Drop tucks itself away behind other apps, so start from an empty desktop.
+(New-Object -ComObject Shell.Application).MinimizeAll()
+
 Write-Output '==> Install'
 Start-Process $Installer -ArgumentList '/S' -Wait
 foreach ($file in 'drop_core.exe', 'drop_studio.exe', 'drop_tb_tap.dll', 'Uninstall.exe') {
@@ -67,11 +98,15 @@ Save-Shot '2-quiet-words'
 Write-Output '==> Island'
 Send-Drop 'set_island_config' @{ enabled = $true; style = 'notch'; theme = 'obsidian'; tuck_mode = 'off' } | Out-Null
 foreach ($tab in 'media', 'controls', 'bento', 'shelf') {
-    Send-Drop 'island_toggle_expand' @{ expanded = $true; tab = $tab } | Out-Null
+    $island = Send-Drop 'island_toggle_expand' @{ expanded = $true; tab = $tab }
+    if ($island.state -ne 'expanded') { throw "The island is $($island.state), not open" }
     Start-Sleep 3
     Save-Shot "3-island-$tab"
 }
+Write-Output ([DropWindows]::List())
 Send-Drop 'island_toggle_expand' @{ expanded = $false } | Out-Null
+Start-Sleep 2
+Save-Shot '3-island-resting'
 
 Write-Output '==> Taskbar'
 $rule = @{ enabled = $true; mode = 'opaque'; color_hex = '#1B1B3A'; alpha = 255; show_line = $false }
@@ -97,6 +132,7 @@ Write-Output ('    Engine memory: {0:N0} MB' -f ($stats.PrivateMemorySize64 / 1M
 
 Write-Output '==> Uninstall'
 Get-Process drop_studio -ErrorAction SilentlyContinue | Stop-Process -Force
+Copy-Item (Join-Path $data 'logs\*.log') $Shots
 Start-Process (Join-Path $app 'Uninstall.exe') -ArgumentList '/S', "_?=$app" -Wait
 if (Get-Process drop_core -ErrorAction SilentlyContinue) { throw 'The engine is still running after uninstalling' }
 if (Test-Path (Join-Path $app 'drop_core.exe')) { throw 'drop_core.exe was left behind' }

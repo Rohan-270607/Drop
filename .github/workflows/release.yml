@@ -88,9 +88,7 @@ jobs:
         if: ${{ always() }}
         with:
           name: screenshots
-          path: |
-            shots
-            ~/AppData/Local/Drop/logs
+          path: shots
 
   publish:
     needs: try-it

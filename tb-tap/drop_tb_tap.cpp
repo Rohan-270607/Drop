@@ -242,6 +242,9 @@ public:
             bool isFlyoutRoot = (std::wcscmp(nameStr, L"HoverFlyoutBackgroundControl") == 0) ||
                                 (std::wcsstr(typeStr, L"FlyoutFrame") != nullptr);
 
+            bool isThemeRoot = std::wcscmp(typeStr, L"Taskbar.TaskbarFrame") == 0 ||
+                               std::wcscmp(typeStr, L"SystemTray.SystemTrayFrame") == 0;
+
             bool shouldTrackFill = false;
             bool shouldTrackStroke = false;
             bool buttonChanged = false;
@@ -255,6 +258,10 @@ public:
                 }
                 if (isFlyoutRoot) {
                     m_flyoutRoots.insert(element.Handle);
+                }
+                if (isThemeRoot) {
+                    m_themeRoots[element.Handle].isTray =
+                        std::wcscmp(typeStr, L"SystemTray.SystemTrayFrame") == 0;
                 }
                 if ((std::wcscmp(typeStr, L"Taskbar.TaskListButton") == 0 ||
                      std::wcscmp(typeStr, L"Taskbar.ExperienceToggleButton") == 0) &&
@@ -271,11 +278,11 @@ public:
                 }
             }
 
-            if (isMainBgRoot || shouldTrackFill || shouldTrackStroke || buttonChanged) {
+            if (isMainBgRoot || isThemeRoot || shouldTrackFill || shouldTrackStroke || buttonChanged) {
                 EnsureMessageWindow();
             }
 
-            if (std::wcsstr(typeStr, L"Taskbar") != nullptr ||
+            if (isThemeRoot || std::wcsstr(typeStr, L"Taskbar") != nullptr ||
                 std::wcscmp(nameStr, L"BackgroundFill") == 0 ||
                 std::wcscmp(nameStr, L"BackgroundStroke") == 0) {
                 char buf[512];
@@ -295,7 +302,7 @@ public:
                 ApplySingleHandle(element.Handle, true);
             } else if (shouldTrackStroke) {
                 ApplySingleHandle(element.Handle, false);
-            } else if (buttonChanged || std::wcsstr(typeStr, L"TaskbarFrame") != nullptr) {
+            } else if (buttonChanged || isThemeRoot || std::wcsstr(typeStr, L"TaskbarFrame") != nullptr) {
                 HWND hw = m_msgHwnd.load(std::memory_order_acquire);
                 if (hw) {
                     ::PostMessageW(hw, WM_TAP_APPLY, 0, 0);
@@ -366,6 +373,7 @@ public:
         for (InstanceHandle h : strokes) {
             ApplyStrokeHandle(h, cfg);
         }
+        ApplyTextTheme(&cfg);
         BumpSharedApplyCount();
     }
 
@@ -380,6 +388,7 @@ public:
         for (InstanceHandle h : allHandles) {
             RestoreShapeFill(h);
         }
+        ApplyTextTheme(nullptr);
     }
 
 private:
@@ -474,6 +483,133 @@ private:
         Wux::Thickness origBorderThickness{};
         Wux::HorizontalAlignment origHAlign{ Wux::HorizontalAlignment::Stretch };
     };
+
+    struct ThemeRoot {
+        Wux::FrameworkElement element{ nullptr };
+        Wux::ElementTheme original{ Wux::ElementTheme::Default };
+        bool modified{ false };
+        bool isTray{ false };
+    };
+
+    static double Luminance(uint32_t argb) noexcept {
+        const auto c = ArgbToColor(argb);
+        return (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0;
+    }
+
+    // Light or dark text to suit the bar's own color. Default leaves Windows' choice alone, for
+    // see-through bars where the wallpaper decides.
+    static Wux::ElementTheme TextThemeFor(const DropTbTapShared& cfg) noexcept {
+        const bool solid = cfg.brush_kind == 2 || (cfg.brush_kind == 0 && cfg.custom_fill);
+        const bool tinted = cfg.brush_kind == 3 && (cfg.fill_argb >> 24) >= 128u;
+        if (cfg.clear_bg || (!solid && !tinted)) {
+            return Wux::ElementTheme::Default;
+        }
+        double lum = Luminance(cfg.fill_argb);
+        if (solid && cfg.gradient_kind == 2) {
+            lum = (lum + Luminance(cfg.fill2_argb)) / 2.0;
+        }
+        return lum < 0.5 ? Wux::ElementTheme::Dark : Wux::ElementTheme::Light;
+    }
+
+    // nullptr puts every element back to the theme it started with.
+    void ApplyTextTheme(const DropTbTapShared* cfg) noexcept {
+        // Teardown can run from the destructor, where taking a new reference would delete twice.
+        if (m_torndown.load(std::memory_order_acquire)) {
+            return;
+        }
+        const Wux::ElementTheme wanted = cfg ? TextThemeFor(*cfg) : Wux::ElementTheme::Default;
+        const bool dockOnly = cfg && cfg->rounded_active && cfg->rounded_mode == 1;
+        std::vector<std::pair<InstanceHandle, bool>> roots;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            for (const auto& [handle, root] : m_themeRoots) {
+                roots.emplace_back(handle, root.isTray);
+            }
+        }
+        for (const auto& [handle, isTray] : roots) {
+            // A compact dock doesn't reach the clock, which then sits on the wallpaper.
+            SetTextTheme(handle, isTray && dockOnly ? Wux::ElementTheme::Default : wanted);
+        }
+    }
+
+    void SetTextTheme(InstanceHandle handle, Wux::ElementTheme wanted) noexcept {
+        Wux::FrameworkElement element{ nullptr };
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            auto it = m_themeRoots.find(handle);
+            if (it == m_themeRoots.end()) {
+                return;
+            }
+            element = it->second.element;
+        }
+        if (!element) {
+            if (!m_diag) {
+                return;
+            }
+            ComPtr<IInspectable> raw;
+            HRESULT hr = m_diag->GetIInspectableFromHandle(handle, &raw);
+            if (FAILED(hr) || !raw) {
+                LogHr(L"Text theme: GetIInspectableFromHandle failed", hr);
+                return;
+            }
+            try {
+                winrt::Windows::Foundation::IInspectable insp;
+                winrt::copy_from_abi(insp, raw.Get());
+                element = insp.try_as<Wux::FrameworkElement>();
+            } catch (const winrt::hresult_error& e) {
+                LogHr(L"Text theme: element unavailable", e.code());
+            }
+            if (!element) {
+                return;
+            }
+        }
+        ComPtr<DropVisualTreeWatcher> selfRef(this);
+        auto run = [selfRef, handle, element, wanted]() {
+            try {
+                Wux::ElementTheme target = wanted;
+                {
+                    std::lock_guard<std::mutex> lock(selfRef->m_mutex);
+                    auto it = selfRef->m_themeRoots.find(handle);
+                    if (it == selfRef->m_themeRoots.end()) {
+                        return;
+                    }
+                    auto& root = it->second;
+                    if (!root.element) {
+                        root.element = element;
+                    }
+                    if (wanted == Wux::ElementTheme::Default) {
+                        if (!root.modified) {
+                            return;
+                        }
+                        target = root.original;
+                        root.modified = false;
+                    } else if (!root.modified) {
+                        root.original = element.RequestedTheme();
+                        root.modified = true;
+                    }
+                }
+                if (element.RequestedTheme() != target) {
+                    element.RequestedTheme(target);
+                    AppendTapLog(target == Wux::ElementTheme::Dark    ? "OK Text -> light on dark"
+                                 : target == Wux::ElementTheme::Light ? "OK Text -> dark on light"
+                                                                      : "OK Text -> Windows' own");
+                }
+            } catch (const winrt::hresult_error& e) {
+                LogHr(L"Text theme could not be set", e.code());
+            }
+        };
+        try {
+            auto disp = element.Dispatcher();
+            if (!disp || disp.HasThreadAccess()) {
+                run();
+            } else {
+                auto op = disp.RunAsync(WuxCore::CoreDispatcherPriority::Normal, run);
+                (void)op;
+            }
+        } catch (const winrt::hresult_error& e) {
+            LogHr(L"Text theme: dispatch failed", e.code());
+        }
+    }
 
     static WuxMedia::Brush BuildGradientBrush(uint32_t fromArgb, uint32_t toArgb, bool upward) {
         WuxMedia::LinearGradientBrush br{};
@@ -858,6 +994,7 @@ private:
             m_parents.erase(h);
             m_taskbarFrames.erase(h);
             m_flyoutRoots.erase(h);
+            m_themeRoots.erase(h);
             m_bgFills.erase(h);
             m_bgStrokes.erase(h);
         }
@@ -1481,6 +1618,7 @@ private:
     std::unordered_map<InstanceHandle, InstanceHandle> m_parents;
     std::unordered_set<InstanceHandle> m_taskbarFrames;
     std::unordered_set<InstanceHandle> m_flyoutRoots;
+    std::unordered_map<InstanceHandle, ThemeRoot> m_themeRoots;
     std::unordered_set<InstanceHandle> m_bgFills;
     std::unordered_set<InstanceHandle> m_bgStrokes;
     std::unordered_set<InstanceHandle> m_iconContainers;
