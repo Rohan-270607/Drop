@@ -312,7 +312,8 @@ unsafe extern "system" fn occlusion_enum_proc(hwnd: HWND, lparam: LPARAM) -> BOO
             continue;
         }
         let covers = rect_covers_monitor(&r, &mr);
-        if mon.info.is_primary && covers {
+        // On a small screen Studio itself can cover everything; it still isn't a full-screen app.
+        if mon.info.is_primary && covers && !is_drop_studio {
             ctx.primary_fullscreen_strict = true;
         }
 
@@ -567,10 +568,6 @@ impl PauseMonitor {
             return true;
         }
         self.pause_on_fullscreen && self.occluded_monitors.contains(monitor_id)
-    }
-
-    pub fn is_primary_occluded(&self) -> bool {
-        self.primary_occluded
     }
 
     pub fn occluded_monitors(&self) -> &HashSet<String> {

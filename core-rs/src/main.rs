@@ -503,8 +503,8 @@ impl AppState {
     }
 
     fn sync_game_strip_visibility(&mut self) {
-        let occ = self.pause_monitor.is_primary_occluded();
-        self.game_strip.sync_activation(occ);
+        let fullscreen = self.pause_monitor.is_primary_fullscreen();
+        self.game_strip.sync_activation(fullscreen);
         self.island.set_game_strip_hidden(self.game_strip.is_active());
     }
 
@@ -2281,8 +2281,8 @@ impl AppState {
 
             "game_strip_toggle" => {
                 let explicit = p.get("active").and_then(|v| v.as_bool());
-                let occ = self.pause_monitor.is_primary_occluded();
-                let active = self.game_strip.toggle_manual(explicit, occ);
+                let fullscreen = self.pause_monitor.is_primary_fullscreen();
+                let active = self.game_strip.toggle_manual(explicit, fullscreen);
                 self.island.set_game_strip_hidden(active);
                 IpcResponse::ok(id, json!({ "game_strip": self.game_strip.snapshot() }))
             }
@@ -2295,8 +2295,8 @@ impl AppState {
                 if let Some(v) = p.get("auto_on_fullscreen").and_then(|v| v.as_bool()) {
                     cfg.auto_on_fullscreen = v;
                 }
-                let occ = self.pause_monitor.is_primary_occluded();
-                self.game_strip.set_config(cfg.clone(), occ);
+                let fullscreen = self.pause_monitor.is_primary_fullscreen();
+                self.game_strip.set_config(cfg.clone(), fullscreen);
                 self.island.set_game_strip_hidden(self.game_strip.is_active());
                 self.persist_config();
                 IpcResponse::ok(
@@ -3847,8 +3847,8 @@ unsafe extern "system" fn controller_wnd_proc(
                     );
                 }
                 HOTKEY_GAME_STRIP => {
-                    let occ = app.pause_monitor.is_primary_occluded();
-                    let active = app.game_strip.toggle_manual(None, occ);
+                    let fullscreen = app.pause_monitor.is_primary_fullscreen();
+                    let active = app.game_strip.toggle_manual(None, fullscreen);
                     app.island.set_game_strip_hidden(active);
                 }
                 HOTKEY_RESTORE_TASKBAR => {

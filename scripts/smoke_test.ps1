@@ -73,6 +73,10 @@ public static class DropWindows {
 # Drop tucks itself away behind other apps, so start from an empty desktop.
 (New-Object -ComObject Shell.Application).MinimizeAll()
 
+function Assert-NoFpsBar([string]$App) {
+    if ((Send-Drop 'get_stats').game_strip.active) { throw "The FPS bar covers $App, which isn't full screen" }
+}
+
 Write-Output '==> Install'
 Start-Process $Installer -ArgumentList '/S' -Wait
 foreach ($file in 'drop_core.exe', 'drop_studio.exe', 'drop_tb_tap.dll', 'Uninstall.exe') {
@@ -108,6 +112,13 @@ Send-Drop 'island_toggle_expand' @{ expanded = $false } | Out-Null
 Start-Sleep 2
 Save-Shot '3-island-resting'
 
+Write-Output '==> With an ordinary window open'
+$window = [System.Windows.Forms.Form]@{ Text = 'Test window'; Width = 700; Height = 450; StartPosition = 'CenterScreen' }
+$window.Show(); $window.Activate()
+for ($i = 0; $i -lt 40; $i++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+Assert-NoFpsBar 'an ordinary window'
+$window.Dispose()
+
 Write-Output '==> Taskbar'
 $rule = @{ enabled = $true; mode = 'opaque'; color_hex = '#1B1B3A'; alpha = 255; show_line = $false }
 Send-Drop 'set_taskbar_config' @{
@@ -126,6 +137,7 @@ Start-Sleep 15
 Save-Shot '5-studio'
 Assert-Running 'drop_studio'
 Assert-Running 'drop_core'
+Assert-NoFpsBar 'Studio'
 
 $stats = Get-Process drop_core
 Write-Output ('    Engine memory: {0:N0} MB' -f ($stats.PrivateMemorySize64 / 1MB))

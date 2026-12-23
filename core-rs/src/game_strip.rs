@@ -289,23 +289,23 @@ impl GameFpsStrip {
         }
     }
 
-    pub fn set_config(&mut self, cfg: GameStripConfig, fullscreen_occluded: bool) {
+    pub fn set_config(&mut self, cfg: GameStripConfig, fullscreen: bool) {
         self.config = cfg;
-        self.sync_activation(fullscreen_occluded);
+        self.sync_activation(fullscreen);
     }
 
-    pub fn toggle_manual(&mut self, explicit: Option<bool>, fullscreen_occluded: bool) -> bool {
+    pub fn toggle_manual(&mut self, explicit: Option<bool>, fullscreen: bool) -> bool {
         self.manual_active = explicit.unwrap_or(!self.manual_active);
         if self.manual_active && !self.config.enabled {
             self.config.enabled = true;
         }
-        self.sync_activation(fullscreen_occluded);
+        self.sync_activation(fullscreen);
         self.active
     }
 
-    pub fn sync_activation(&mut self, fullscreen_occluded: bool) {
+    pub fn sync_activation(&mut self, fullscreen: bool) {
         let should_be_active = self.config.enabled
-            && (self.manual_active || (self.config.auto_on_fullscreen && fullscreen_occluded));
+            && (self.manual_active || (self.config.auto_on_fullscreen && fullscreen));
         if should_be_active && !self.active {
             self.activate();
         } else if !should_be_active && self.active {
