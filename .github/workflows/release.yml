@@ -1,0 +1,74 @@
+name: Build Drop
+
+# Every push builds the installer. A tag such as v1.0.0 also publishes it as a release.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            core-rs
+            studio/src-tauri
+          cache-on-failure: true
+
+      # Each part builds even if an earlier one failed, so one run shows every problem.
+      - name: Taskbar helper
+        run: ./scripts/build_release.ps1 -Only tap 2>&1 | Tee-Object tap.log
+
+      - name: Engine
+        if: ${{ !cancelled() }}
+        run: ./scripts/build_release.ps1 -Only core 2>&1 | Tee-Object core.log
+
+      - name: Studio
+        if: ${{ !cancelled() }}
+        run: ./scripts/build_release.ps1 -Only studio 2>&1 | Tee-Object studio.log
+
+      - name: Installer
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+          ./scripts/build_release.ps1 -Only package 2>&1 | Tee-Object package.log
+
+      # Puts compiler errors on the run's summary page, where they can be read without signing in.
+      - name: Show errors
+        if: ${{ failure() }}
+        run: |
+          foreach ($name in 'tap', 'core', 'studio', 'package') {
+            if (-not (Test-Path "$name.log")) { continue }
+            $text = (Get-Content "$name.log" -Raw) -replace '\x1b\[[0-9;]*m', ''
+            $blocks = [regex]::Matches($text, '(?ms)^(error|.*?(: error |: fatal error |: warning C)).*?(?=\r?\n\r?\n|\z)') | ForEach-Object Value
+            if (-not $blocks) { $blocks = @(($text -split "`n" | Select-Object -Last 40) -join "`n") }
+            $all = $blocks -join "`n---`n"
+            for ($i = 0; $i -lt [math]::Min($all.Length, 9000); $i += 3000) {
+              $part = $all.Substring($i, [math]::Min(3000, $all.Length - $i))
+              $part = $part.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+              Write-Output "::error title=$name::$part"
+            }
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Drop-Setup
+          path: dist/Drop-Setup.exe
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" dist/Drop-Setup.exe --title "Drop ${{ github.ref_name }}" --generate-notes
