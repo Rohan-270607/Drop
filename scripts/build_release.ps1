@@ -21,6 +21,16 @@ if (Test-Step 'tap') {
     if ($LASTEXITCODE -ne 0) { throw 'drop_tb_tap.dll build failed' }
 }
 
+# The engine embeds fonts from Studio's packages, so these are needed for both.
+if (((Test-Step 'core') -or (Test-Step 'studio')) -and -not (Test-Path (Join-Path $root 'studio\node_modules'))) {
+    Push-Location (Join-Path $root 'studio')
+    try {
+        npm ci
+        if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+    }
+    finally { Pop-Location }
+}
+
 if (Test-Step 'core') {
     Write-Output '==> Building drop_core.exe'
     Push-Location (Join-Path $root 'core-rs')
@@ -35,10 +45,6 @@ if (Test-Step 'studio') {
     Write-Output '==> Building drop_studio.exe'
     Push-Location (Join-Path $root 'studio')
     try {
-        if (-not (Test-Path 'node_modules')) {
-            npm ci
-            if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
-        }
         npx tauri build --no-bundle
         if ($LASTEXITCODE -ne 0) { throw 'drop_studio.exe build failed' }
     }
