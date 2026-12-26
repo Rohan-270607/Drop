@@ -77,6 +77,10 @@ function Assert-NoFpsBar([string]$App) {
     if ((Send-Drop 'get_stats').game_strip.active) { throw "The FPS bar covers $App, which isn't full screen" }
 }
 
+function Wait-Window {
+    for ($i = 0; $i -lt 40; $i++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+}
+
 Write-Output '==> Install'
 Start-Process $Installer -ArgumentList '/S' -Wait
 foreach ($file in 'drop_core.exe', 'drop_studio.exe', 'drop_tb_tap.dll', 'Uninstall.exe') {
@@ -115,9 +119,23 @@ Save-Shot '3-island-resting'
 Write-Output '==> With an ordinary window open'
 $window = [System.Windows.Forms.Form]@{ Text = 'Test window'; Width = 700; Height = 450; StartPosition = 'CenterScreen' }
 $window.Show(); $window.Activate()
-for ($i = 0; $i -lt 40; $i++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+Wait-Window
 Assert-NoFpsBar 'an ordinary window'
+
+# With the taskbar hidden, a maximized window is as large as a full-screen one.
+Send-Drop 'taskbar_set_autohide' @{ enabled = $true } | Out-Null
+$window.WindowState = 'Maximized'
+Wait-Window
+Write-Output "    Maximized: $($window.Bounds) on $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
+Assert-NoFpsBar 'a maximized window'
+
+$window.WindowState = 'Normal'
+$window.FormBorderStyle = 'None'
+$window.Bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+Wait-Window
+if (-not (Send-Drop 'get_stats').game_strip.active) { throw 'The FPS bar is missing over a full-screen app' }
 $window.Dispose()
+Send-Drop 'taskbar_set_autohide' @{ enabled = $false } | Out-Null
 
 Write-Output '==> Taskbar'
 $rule = @{ enabled = $true; mode = 'opaque'; color_hex = '#1B1B3A'; alpha = 255; show_line = $false }

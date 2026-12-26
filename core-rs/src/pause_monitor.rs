@@ -14,9 +14,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
     IsZoomed, PostMessageW, CHILDID_SELF, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE,
     EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
-    EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, GWL_EXSTYLE, LWA_ALPHA, OBJID_WINDOW,
+    EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, GWL_EXSTYLE, GWL_STYLE, LWA_ALPHA, OBJID_WINDOW,
     PBT_APMPOWERSTATUSCHANGE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
-    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_THICKFRAME, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 
 pub mod pause_flags {
@@ -282,6 +282,10 @@ unsafe extern "system" fn occlusion_enum_proc(hwnd: HWND, lparam: LPARAM) -> BOO
     }
 
     let zoomed = IsZoomed(hwnd).as_bool();
+    // With an auto-hiding taskbar a maximized window fills the monitor too. It keeps its resize
+    // frame, which full-screen apps and games drop.
+    let ordinary_maximized =
+        zoomed && (GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_THICKFRAME.0) != 0;
 
     // Check top-bezel overlap on primary monitor for Smart Dodge
     if hwnd == ctx.fg_hwnd || zoomed {
@@ -313,7 +317,7 @@ unsafe extern "system" fn occlusion_enum_proc(hwnd: HWND, lparam: LPARAM) -> BOO
         }
         let covers = rect_covers_monitor(&r, &mr);
         // On a small screen Studio itself can cover everything; it still isn't a full-screen app.
-        if mon.info.is_primary && covers && !is_drop_studio {
+        if mon.info.is_primary && covers && !ordinary_maximized && !is_drop_studio {
             ctx.primary_fullscreen_strict = true;
         }
 

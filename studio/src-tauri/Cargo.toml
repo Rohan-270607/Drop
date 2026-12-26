@@ -1,6 +1,6 @@
 [package]
 name = "drop_studio"
-version = "1.0.0"
+version = "1.0.1"
 description = "Drop — Live Wallpapers & Widgets Studio"
 authors = ["Drop"]
 edition = "2021"

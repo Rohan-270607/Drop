@@ -48,7 +48,7 @@ Section "Drop Application (Required)" SecMain
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Drop" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Drop" "DisplayIcon" "$INSTDIR\drop_studio.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Drop" "Publisher" "Drop"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Drop" "DisplayVersion" "1.0.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Drop" "DisplayVersion" "1.0.1"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Drop" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Drop" "NoRepair" 1
 
